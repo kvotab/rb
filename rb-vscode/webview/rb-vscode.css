@@ -1,0 +1,47 @@
+/* ==========================================================================
+   rb.html in a VS Code webview: what differs from the site's styles.
+
+   VS Code puts its own default styles into every webview (a padded body,
+   its link and code colours, its scrollbars, a 13px body font). rb.css
+   already sets the body's margin and padding, so the page lays out as it does
+   on the site; the scrollbars are VS Code's on purpose, to fit the editor.
+   ========================================================================== */
+
+/* The site's links are its own colour, not VS Code's link blue. */
+.welcome-panel a,
+.url-dialog a {
+  color: inherit;
+}
+
+/* ── the files bar ──────────────────────────────────────────────────────
+   build.mjs takes the site's header, footer and map away and puts the page
+   in rb.css's full window (:root.rb-full), so the files bar is at the top.
+   It leaves out the bar's kvot mark and full window button, and puts Add
+   Files in place of the Open menu, at the Open button's place at the bar's
+   right end, before the light/dark toggle: a button of its own, so without
+   the menu's arrow. */
+.rb-vscode-add::after {
+  display: none;
+}
+
+/* ── the light/dark toggle ───────────────────────────────────────────────
+   At the bar's right end, as the site's switch is in its full window: rb.css
+   draws it as the bar's other buttons there (.rb-bar-end > button). The
+   icon is a mask, as rb's others are, so it takes the button's colour; a sun
+   to go light, a moon to go dark. */
+.rb-theme-toggle .rb-ico {
+  width: 15px;
+  height: 15px;
+  -webkit-mask-image: var(--ico-moon);
+  mask-image: var(--ico-moon);
+}
+
+:root[data-theme="dark"] .rb-theme-toggle .rb-ico {
+  -webkit-mask-image: var(--ico-sun);
+  mask-image: var(--ico-sun);
+}
+
+:root {
+  --ico-sun: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8'/%3E%3C/svg%3E");
+  --ico-moon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Crect width='24' height='24' fill='white'/%3E%3Ccircle cx='16.5' cy='7.5' r='7' fill='black'/%3E%3C/mask%3E%3Ccircle cx='12' cy='12' r='9' mask='url(%23m)'/%3E%3C/svg%3E");
+}

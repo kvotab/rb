@@ -1,0 +1,183 @@
+/* ==========================================================================
+   SMUI.HTML: GRAPH (smui-p-graph.js)
+   Graph Maker's columns, element palette, drop zones and properties; the
+   axis pickers of Scatterplot 3D; the Functional Data Plot's launch part;
+   the Axis Settings window of every graph (smui-axis.js). Colours are
+   kvot.css's tokens, so both themes work; at phone width the builder
+   stacks its parts.
+   ========================================================================== */
+
+/* ---- Graph Maker ---------------------------------------------------------- */
+.sm-gm { container: gm / inline-size; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sm-gm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sm-gm-hint { flex: 1 1 260px; font-size: 11.5px; color: var(--text-muted); }
+.sm-gm-work { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
+.sm-gm-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sm-gm-center { min-width: 0; }
+.sm-gm-cols h4, .sm-gm-props h4 {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 4px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary);
+}
+.sm-gm-cols .sm-grow { flex: 1 1 auto; }
+.sm-gm-cols .sm-count { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
+.sm-gm-filter {
+  width: 100%; box-sizing: border-box; margin: 0 0 4px; padding: 3px 6px;
+  border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px;
+}
+.sm-gm-collist { max-height: 260px; overflow-y: auto; margin: 0; padding: 2px 0; list-style: none; border: 1px solid var(--border-color); border-radius: 3px; background: var(--bg-primary); }
+.sm-gm-collist li { display: flex; align-items: center; gap: 6px; padding: 3px 7px; font-size: 12px; white-space: nowrap; cursor: grab; user-select: none; }
+.sm-gm-collist li .sm-colname { overflow: hidden; text-overflow: ellipsis; }
+.sm-gm-collist li:hover { background: color-mix(in oklab, var(--sm-sel-bg) 45%, transparent); }
+.sm-gm-collist li.is-selected { background: var(--sm-sel-bg); }
+.sm-gm-collist li:focus-visible { outline: 2px solid var(--color-kvot-accent); outline-offset: -2px; }
+.sm-gm-collist .sm-gm-none { color: var(--text-muted); font-style: italic; cursor: default; }
+
+/* the element palette */
+.sm-gm-palette { display: flex; flex-wrap: wrap; gap: 3px; margin: 0 0 6px; }
+.sm-gm-el {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 1px; width: 58px; padding: 3px 1px 2px;
+  border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-surface); color: var(--text-secondary);
+  font: inherit; font-size: 9.5px; line-height: 1.15; cursor: pointer;
+}
+.sm-gm-el:hover { border-color: var(--color-kvot-accent); color: var(--text-primary); }
+.sm-gm-el:focus-visible { outline: 2px solid var(--color-kvot-accent); outline-offset: 1px; }
+.sm-gm-el[aria-pressed="true"] { border-color: var(--color-kvot-accent); background: var(--sm-sel-bg); color: var(--text-primary); }
+.sm-gm-el[aria-disabled="true"] { opacity: 0.42; }
+.sm-gm-elname { text-align: center; white-space: normal; }
+
+/* the graph and the zones around it */
+.sm-gm-frame {
+  display: grid; gap: 4px; justify-content: start; align-items: stretch;
+  grid-template-columns: 30px auto 30px 150px;
+  grid-template-areas: ".  gx   .  side" "y  plot gy side" ".  x    .  side";
+}
+.sm-gm-z-groupX { grid-area: gx; }
+.sm-gm-z-y { grid-area: y; }
+.sm-gm-z-groupY { grid-area: gy; }
+.sm-gm-z-x { grid-area: x; }
+.sm-gm-plotwrap { grid-area: plot; position: relative; min-width: 260px; }
+.sm-gm-plotwrap .sm-plot.is-pending { position: absolute; left: 0; top: 0; visibility: hidden; }
+/* the Python under the graph: as wide as the graph, whatever the length of its lines
+   (its column is sized by the graph alone, so the zones around it stay where they are) */
+.sm-gm-plotwrap > .sm-code-box { width: 0; min-width: 100%; }
+.sm-gm-side { grid-area: side; display: flex; flex-direction: column; gap: 4px; }
+.sm-gm-zone {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; min-height: 26px; padding: 3px 5px; box-sizing: border-box;
+  border: 1px dashed var(--border-color); border-radius: 4px; background: color-mix(in oklab, var(--bg-surface) 70%, transparent);
+  color: var(--text-muted); font-size: 11px; cursor: pointer;
+}
+.sm-gm-zone:hover, .sm-gm.has-pick .sm-gm-zone, .sm-gm.is-dragging .sm-gm-zone { border-color: var(--color-kvot-accent); }
+.sm-gm-zone:focus-visible { outline: 2px solid var(--color-kvot-accent); outline-offset: 1px; }
+.sm-gm-zone.is-drop { border-style: solid; border-color: var(--color-kvot-accent); background: var(--sm-sel-bg); }
+.sm-gm-zone.is-vertical { writing-mode: vertical-rl; }
+.sm-gm-z-y.is-vertical { transform: rotate(180deg); }
+.sm-gm-zlabel { font-weight: 600; letter-spacing: 0.03em; }
+.sm-gm-zone:not(.is-empty) .sm-gm-zlabel { font-size: 10px; }
+.sm-gm-side .sm-gm-zone { justify-content: flex-start; }
+.sm-gm-side .sm-gm-zlabel { flex: 0 0 100%; }
+.sm-gm-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 7px; overflow: hidden;
+  border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-primary); color: var(--text-primary);
+  font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.sm-gm-chip .sm-colname { overflow: hidden; text-overflow: ellipsis; }
+.sm-gm-chip:hover, .sm-gm-chip.is-drop { border-color: var(--color-kvot-accent); }
+.sm-gm-chip:focus-visible { outline: 2px solid var(--color-kvot-accent); outline-offset: 1px; }
+/* a column dropped on this one takes its place (from the list, or from another zone) */
+.sm-gm-chip.is-drop, .sm-gm-chip.sm-drop-replace { border-color: var(--color-kvot-accent); background: var(--sm-sel-strong); text-decoration: line-through; }
+/* a column dragged along its zone lands on this side of this one: a mark on
+   the side of the chip (a vertical zone's columns run top to bottom in its
+   own frame; Y's is turned upside down, and so is the mark) */
+.sm-gm-chip.sm-drop-before, .sm-gm-chip.sm-drop-after { border-color: var(--color-kvot-accent); }
+.sm-gm-chip.sm-drop-before { box-shadow: -5px 0 0 -1px var(--color-kvot-accent); }
+.sm-gm-chip.sm-drop-after { box-shadow: 5px 0 0 -1px var(--color-kvot-accent); }
+.sm-gm-zone.is-vertical .sm-gm-chip.sm-drop-before { box-shadow: 0 -5px 0 -1px var(--color-kvot-accent); }
+.sm-gm-zone.is-vertical .sm-gm-chip.sm-drop-after { box-shadow: 0 5px 0 -1px var(--color-kvot-accent); }
+/* a zone that does not take the column being dragged out of another */
+.sm-gm.is-dragging .sm-gm-zone.sm-refusing { border-color: var(--border-color); }
+.sm-gm-zmode { font-size: 10px; font-style: italic; }
+.sm-gm-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; padding: 16px;
+  border: 1px dashed var(--border-color); border-radius: 6px; color: var(--text-muted); text-align: center;
+}
+.sm-gm-empty p { margin: 4px 0; max-width: 420px; }
+.sm-gm-status { margin-top: 6px; }
+
+/* the properties of the elements */
+.sm-gm-props { display: flex; flex-direction: column; gap: 8px; }
+.sm-gm-prop { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 4px 8px 7px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-surface); min-width: 0; }
+.sm-gm-prop legend { display: flex; align-items: center; gap: 5px; padding: 0 4px; font-size: 12px; font-weight: 600; }
+.sm-gm-prop legend .sm-gm-icon { color: var(--text-secondary); }
+.sm-gm-rm { width: 18px; height: 18px; margin-left: 4px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--text-muted); font-size: 14px; line-height: 1; cursor: pointer; }
+.sm-gm-rm:hover { background: var(--sm-sel-bg); color: var(--text-primary); }
+.sm-gm-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 11.5px; color: var(--text-secondary); }
+.sm-gm-field.is-check { display: flex; align-items: center; gap: 6px; }
+.sm-gm-field select, .sm-gm-field input[type="text"] { min-width: 0; padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px; }
+.sm-gm-logrow { display: flex; align-items: center; gap: 6px; }
+.sm-gm-logrow input[type="range"] { flex: 1 1 auto; min-width: 60px; accent-color: var(--color-kvot-accent); }
+.sm-gm-num { width: 64px; }
+.sm-gm-multi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 8px; }
+
+/* Done: the graph alone */
+.sm-gm-showcp { display: none; align-self: flex-start; font-size: 11.5px; }
+.sm-gm.is-done .sm-gm-showcp { display: inline; }
+.sm-gm.is-done .sm-gm-bar, .sm-gm.is-done .sm-gm-left, .sm-gm.is-done .sm-gm-palette, .sm-gm.is-done .sm-gm-zone { display: none; }
+.sm-gm.is-done .sm-gm-work { grid-template-columns: minmax(0, 1fr); }
+.sm-gm.is-done .sm-gm-frame { grid-template-columns: auto; grid-template-areas: "plot"; }
+/* on paper, the graph alone too (the controls are left out, smui.css) */
+@media print {
+  .sm-gm .sm-gm-work { grid-template-columns: minmax(0, 1fr); }
+  .sm-gm .sm-gm-frame { grid-template-columns: auto; grid-template-areas: "plot"; }
+}
+
+/* phone width: the columns, then the graph with its zones, then the properties */
+@container gm (max-width: 700px) {
+  .sm-gm-work { grid-template-columns: minmax(0, 1fr); }
+  .sm-gm-left { display: contents; }
+  .sm-gm-cols { order: 1; }
+  .sm-gm-center { order: 2; }
+  .sm-gm-props { order: 3; }
+  .sm-gm-collist { max-height: 132px; }
+  .sm-gm-frame { grid-template-columns: minmax(0, 1fr); grid-template-areas: "gx" "plot" "x" "y" "gy" "side"; }
+  .sm-gm-zone.is-vertical { writing-mode: horizontal-tb; }
+  .sm-gm-z-y.is-vertical { transform: none; }
+  .sm-gm-zone.is-vertical .sm-gm-chip.sm-drop-before { box-shadow: -5px 0 0 -1px var(--color-kvot-accent); }
+  .sm-gm-zone.is-vertical .sm-gm-chip.sm-drop-after { box-shadow: 5px 0 0 -1px var(--color-kvot-accent); }
+  .sm-gm-side { flex-flow: row wrap; }
+  .sm-gm-side .sm-gm-zone { flex: 1 1 128px; }
+  .sm-gm-plotwrap { min-width: 0; overflow-x: auto; }
+  .sm-gm-hint { flex-basis: 100%; }
+}
+
+/* ---- the other graphs --------------------------------------------------------- */
+.sm-graph-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 2px 0 6px; font-size: 12px; }
+.sm-graph-pick label { display: inline-flex; align-items: center; gap: 5px; }
+.sm-graph-pick select { padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px; max-width: 220px; }
+.sm-graph-wide { max-width: 100%; overflow-x: auto; }
+
+/* ---- Functional Data Plot --------------------------------------------------------- */
+.sm-fd-launch { margin: 0 0 8px; }
+.sm-fd-launch h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+.sm-fd-radios { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; }
+.sm-fd-radio { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.sm-fd-radio input { margin: 0; accent-color: var(--color-kvot-accent); }
+.sm-fd-sub { margin: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+
+/* ---- Axis Settings (smui-axis.js): the window of any graph's axis -------------------- */
+.sm-ax-dialog { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sm-ax-form { grid-template-columns: auto minmax(0, 14em); }
+.sm-ax-form .sm-ax-hint { margin: -3px 0 0; font-size: 11.5px; }
+.sm-ax-head { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.sm-ax-refs { display: flex; flex-direction: column; gap: 5px; }
+.sm-ax-ref { display: grid; grid-template-columns: minmax(0, 7em) minmax(0, 7em) minmax(0, 1fr) auto auto auto; gap: 5px; align-items: center; }
+.sm-ax-ref input[type="text"], .sm-ax-ref select {
+  min-width: 0; padding: 3px 6px; border: 1px solid var(--border-color); border-radius: 3px;
+  background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 12px;
+}
+.sm-ax-ref .sm-btn { padding: 1px 8px; }
+.sm-ax-dialog .sm-ob-note { margin: 0; }
+/* a phone: each reference line on two rows (the value, the range's end and the label; then the colour, the style and ×) */
+@media (max-width: 760px) {
+  .sm-ax-form { grid-template-columns: auto minmax(0, 1fr); }
+  .sm-ax-ref { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 5px; border-bottom: 1px solid var(--border-color); }
+}
