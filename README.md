@@ -11,7 +11,10 @@ This repository holds Data Browser on its own: the page `rb.html` and its
 folder `rb/`, with the files of the site that they use, at the same paths as in
 [kvotab/kvotab.github.io](https://github.com/kvotab/kvotab.github.io), the
 site's own repository. It is made from there by a script, so changes and issues
-go there; each commit here names the commit it was made from.
+go there; each commit here names the commit it was made from. Its Google Drive
+button is the site's alone, since Google lets it sign in from kvotab.se only:
+here its settings, in rb/js/rb-drive-config.js, are empty and the button is not
+shown.
 
 ## Running it
 
