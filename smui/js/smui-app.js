@@ -19,6 +19,7 @@
      SM.commands.register({
        menu: 'Tables', label: 'Sort…', order: 30,
        action(app, column) { ... }, enabled(app) -> bool, context: 'column',
+       checked(app) -> bool                 (a ticked item)
        submenu(app, column) -> items   (instead of action, for a submenu)
      });
 
@@ -95,6 +96,12 @@
 
   const MENUS = ['File', 'Edit', 'Tables', 'Rows', 'Cols', 'DOE', 'Analyze', 'Graph', 'Python', 'Help'];
 
+  // the files File > Open offers, by the ends of their names
+  const OPEN_EXT = ['.csv', '.tsv', '.txt', '.dat', '.tab', '.xlsx', '.xlsm', '.json', '.dta', '.sas7bdat', '.xpt', '.jmp', '.h5', '.hdf5', '.he5', '.hdf', '.nc', '.nc4', '.mat', '.ipynb', '.py', '.jsl'];
+
+  // text as a filter compares it: small letters, no accents
+  const fold = (s) => String(s == null ? '' : s).normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+
   /* ---- the app -------------------------------------------------------------- */
   class App extends Emitter {
     constructor(host) {
@@ -108,6 +115,7 @@
       this.log = [];
       this.undoStack = [];
       this.redoStack = [];
+      this._savedAt = new WeakMap();     // table -> what of it a file has: { version, extras }
       this._build();
     }
 
@@ -199,6 +207,38 @@
     }
     redo() { this._flip(this.redoStack, this.undoStack); }
 
+    /* ---- what is in a file ---------------------------------------------------
+       A table opened from a file, a web address, an example, a dataset or a
+       project is as its source has it until it changes: its version goes on
+       with every change of its values, columns or their properties, and
+       _extras is the rest of what a file of this page holds of it: which
+       rows are excluded, hidden and labelled, their colours and markers, the
+       name and the notes. (Which rows are selected is no work: a click changes it.)
+       One made in the page (a subset, a design, pasted cells) is in no file
+       from the start. Save Table, Export and Save Project write tables to
+       files. unsaved() is what leaving the page takes with it unless the
+       browser keeps it: smui-session.js asks before that happens. Reports
+       are not counted: they are run again from their tables. */
+    _extras(t) {
+      const { state, color, marker } = t;
+      let h = 2166136261;
+      for (let i = 0, n = t.nrows; i < n; i++) {
+        h = Math.imul(h ^ (state[i] & ~1), 16777619);       // (1: selected)
+        h = Math.imul(h ^ color[i], 16777619);
+        h = Math.imul(h ^ marker[i], 16777619);
+      }
+      return `${h >>> 0}|${t.name}|${t.notes || ''}`;
+    }
+
+    markSaved(t, version = t ? t.version : 0) { if (t) this._savedAt.set(t, { version, extras: this._extras(t) }); }
+
+    unsaved() {
+      return {
+        tables: this.tables.filter((t) => { const at = this._savedAt.get(t); return !at || at.version !== t.version || at.extras !== this._extras(t); }),
+        notebooks: SM.notebook ? SM.notebook.notebooks.filter((n) => n.dirty) : [],
+      };
+    }
+
     get grid() { return this.current ? this.grids.get(this.current.id) || null : null; }
 
     selectedColumns() { const g = this.grid; return g ? g.selectedColumns() : []; }
@@ -255,7 +295,7 @@
       this.panels = new SM.panels.Panels(this.side, this);
       this._wireHandle();
 
-      this.fileInput = el('input', { type: 'file', accept: '.csv,.tsv,.txt,.dat,.tab,.xlsx,.xlsm,.json,.dta,.sas7bdat,.xpt,.jmp,.h5,.hdf5,.he5,.hdf,.nc,.nc4,.mat,.ipynb,.py,.jsl', multiple: true, hidden: true });
+      this.fileInput = el('input', { type: 'file', accept: OPEN_EXT.join(','), multiple: true, hidden: true });
       this.fileInput.addEventListener('change', () => { const f = [...this.fileInput.files]; this.fileInput.value = ''; this.openFiles(f); });
       h.append(this.fileInput);
       this._wireDrop();
@@ -306,8 +346,43 @@
         h.classList.remove('is-dropping');
         if (!hasFiles(ev)) return;
         ev.preventDefault();
-        this.openFiles([...ev.dataTransfer.files]);
+        const files = [...ev.dataTransfer.files];
+        // the files' handles, where the browser has them: asked for here, as
+        // the dropped items are gone once this returns
+        const asked = this._dropHandles(ev.dataTransfer, files);
+        if (asked) asked.then((handles) => this.openFiles(files, { handles }));
+        else this.openFiles(files);
       });
+    }
+
+    // a dropped file's handle is what File > Open Recent reads it from again
+    // (smui-recent.js); null where the browser has none, or nothing is kept
+    _dropHandles(dt, files) {
+      const items = [...(dt.items || [])].filter((i) => i.kind === 'file');
+      if (!SM.recent || !SM.recent.keeps() || !items.length || typeof items[0].getAsFileSystemHandle !== 'function') return null;
+      const asked = items.map((i) => { try { return Promise.resolve(i.getAsFileSystemHandle()).catch(() => null); } catch (e) { return Promise.resolve(null); } });
+      return Promise.all(asked).then((hs) => files.map((f, k) => (hs[k] && hs[k].kind === 'file' && hs[k].name === f.name ? hs[k] : null)));
+    }
+
+    /* File > Open: the browser's file dialog. Where the browser gives a page
+       handles to the files chosen (Chrome, Edge) they are taken, so that
+       Open Recent can read a file again; elsewhere, and while nothing is
+       kept in the browser, the plain file input. */
+    async chooseFiles() {
+      if (typeof root.showOpenFilePicker !== 'function' || !SM.recent || !SM.recent.keeps()) { this.fileInput.click(); return null; }
+      let picked;
+      try {
+        picked = await root.showOpenFilePicker({ multiple: true, types: [{ description: 'Data, notebooks and scripts', accept: { 'application/octet-stream': OPEN_EXT } }] });
+      } catch (e) {
+        if (e && e.name === 'AbortError') return null;       // the dialog was closed
+        this.fileInput.click();                              // (a browser that refuses it here)
+        return null;
+      }
+      const files = [], handles = [];
+      for (const hd of picked) {
+        try { files.push(await hd.getFile()); handles.push(hd); } catch (e) { SM.ui.toast(`${hd.name}: ${e.message || e}`, { error: true }); }
+      }
+      return this.openFiles(files, { handles });
     }
 
     /* ---- tabs -------------------------------------------------------------
@@ -426,7 +501,8 @@
     }
 
     /* ---- tables ----------------------------------------------------------- */
-    addTable(t, { show = true } = {}) {
+    // (saved: the table is as a file, an example or a dataset has it; see unsaved())
+    addTable(t, { show = true, saved = false } = {}) {
       this.tables.push(t);
       const view = el('div', { class: 'sm-tableview' });
       const grid = new SM.grid.Grid(view, this);
@@ -437,6 +513,7 @@
       if (show) this.showTab(tab); else this.panels.renderTable();
       this._renderHome();
       this.emit('tableadded', t);
+      if (saved) this.markSaved(t);
       return t;
     }
 
@@ -488,54 +565,76 @@
       return null;
     }
 
-    async openFiles(files) {
-      for (const f of files) {
+    /* Files, opened one after another: a line of the answer for each, { name,
+       ok, error }. `handles` (one a file, or null; File > Open and a drop
+       give them where the browser has them) are what Open Recent reads a
+       file from again, and `origin` is the web address a file was fetched
+       from (smui-web.js), whose dialog says what went wrong itself (quiet). */
+    async openFiles(files, { handles = null, origin = null, quiet = false } = {}) {
+      const out = [];
+      for (let k = 0; k < files.length; k++) {
+        const f = files[k];
+        const had = new Set(this.tables);
         try {
-          // a notebook, or a JSL script to convert
-          if (/\.(ipynb|py)$/i.test(f.name) && SM.notebook) { await SM.notebook.openFile(this, f); continue; }
-          if (/\.jsl$/i.test(f.name) && SM.jsl) { await SM.jsl.openFile(this, f); continue; }
-          // HDF5, told by its first bytes whatever the name (netCDF-4 is HDF5
-          // too), and MATLAB MAT-files of every version: the Open HDF5 dialog
-          if (SM.hdf5) {
-            const kind = await SM.hdf5.sniff(f);
-            if (kind === 'hdf5' || kind === 'mat') { await SM.hdf5.open(this, f); continue; }
-            if (kind && SM.hdf5.NOT_HDF5[kind]) throw new Error(SM.hdf5.NOT_HDF5[kind]);
-            if (SM.hdf5.isHdf5Name(f.name)) throw new Error('not an HDF5 file: it does not start with the HDF5 signature');
-          }
-          if (/\.(dta|sas7bdat|xpt|jmp)$/i.test(f.name)) {
-            SM.ui.toast(`Reading ${f.name} in the Python engine…`);
-            const r = await SM.engine.callBytes('datasets.read_file', { name: f.name }, await f.arrayBuffer());
-            // a JMP table's scripts come as their JSL text (the table checks them)
-            const scripts = (r.scripts || []).map((x) => ({ name: x.name, kind: 'jsl', jsl: x.jsl }));
-            const t = new SM.Table({ name: r.name, source: `from ${f.name}`, notes: r.note || '', scripts, columns: SM.table.fromEngine(r.columns) });
-            this.addTable(t);
-            SM.ui.toast(`Opened ${f.name}: ${t.nrows} rows × ${t.columns.length} columns`);
-            continue;
-          }
-          if (/\.json$/i.test(f.name)) {
-            const j = JSON.parse(await f.text());
-            if (j && j.format === 'smui-project') { this.loadProject(j); continue; }
-            this.addTable(SM.Table.fromJSON(j));
-            continue;
-          }
-          const tables = await SM.io.readFile(f);
-          for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addTable(t); }
-          SM.ui.toast(`Opened ${f.name}: ${tables.map((t) => `${t.nrows} rows × ${t.columns.length} columns`).join('; ')}`);
+          await this._openFile(f);
         } catch (e) {
-          SM.ui.toast(`${f.name}: ${e.message || e}`, { error: true });
+          if (!quiet) SM.ui.toast(`${f.name}: ${e.message || e}`, { error: true });      // (quiet: the caller says it)
+          out.push({ name: f.name, ok: false, error: String(e.message || e) });
+          continue;
         }
+        // its tables are as the file has them
+        for (const t of this.tables) if (!had.has(t)) { if (origin) t.source = `from ${origin}`; this.markSaved(t); }
+        if (SM.recent) {
+          if (origin) SM.recent.add({ kind: 'web', name: f.name, url: origin });
+          else if (handles && handles[k]) SM.recent.add({ kind: 'file', name: f.name, handle: handles[k] });
+        }
+        out.push({ name: f.name, ok: true });
       }
+      return out;
+    }
+
+    async _openFile(f) {
+      // a notebook, or a JSL script to convert
+      if (/\.(ipynb|py)$/i.test(f.name) && SM.notebook) { await SM.notebook.openFile(this, f); return; }
+      if (/\.jsl$/i.test(f.name) && SM.jsl) { await SM.jsl.openFile(this, f); return; }
+      // HDF5, told by its first bytes whatever the name (netCDF-4 is HDF5
+      // too), and MATLAB MAT-files of every version: the Open HDF5 dialog
+      if (SM.hdf5) {
+        const kind = await SM.hdf5.sniff(f);
+        if (kind === 'hdf5' || kind === 'mat') { await SM.hdf5.open(this, f); return; }
+        if (kind && SM.hdf5.NOT_HDF5[kind]) throw new Error(SM.hdf5.NOT_HDF5[kind]);
+        if (SM.hdf5.isHdf5Name(f.name)) throw new Error('not an HDF5 file: it does not start with the HDF5 signature');
+      }
+      if (/\.(dta|sas7bdat|xpt|jmp)$/i.test(f.name)) {
+        SM.ui.toast(`Reading ${f.name} in the Python engine…`);
+        const r = await SM.engine.callBytes('datasets.read_file', { name: f.name }, await f.arrayBuffer());
+        // a JMP table's scripts come as their JSL text (the table checks them)
+        const scripts = (r.scripts || []).map((x) => ({ name: x.name, kind: 'jsl', jsl: x.jsl }));
+        const t = new SM.Table({ name: r.name, source: `from ${f.name}`, notes: r.note || '', scripts, columns: SM.table.fromEngine(r.columns) });
+        this.addTable(t);
+        SM.ui.toast(`Opened ${f.name}: ${t.nrows} rows × ${t.columns.length} columns`);
+        return;
+      }
+      if (/\.json$/i.test(f.name)) {
+        const j = JSON.parse(await f.text());
+        if (j && j.format === 'smui-project') { this.loadProject(j); return; }
+        this.addTable(SM.Table.fromJSON(j));
+        return;
+      }
+      const tables = await SM.io.readFile(f);
+      for (const t of tables) { t.source = t.source || `from ${f.name}`; this.addTable(t); }
+      SM.ui.toast(`Opened ${f.name}: ${tables.map((t) => `${t.nrows} rows × ${t.columns.length} columns`).join('; ')}`);
     }
 
     openExample(key) {
       const t = SM.io.example(key);
-      this.addTable(t);
+      this.addTable(t, { saved: true });
       return t;
     }
 
     newTable() {
       const t = new SM.Table({ name: this.uniqueTableName('Untitled'), columns: [{ name: 'Column 1', dataType: 'numeric', values: new Array(20).fill(NaN) }] });
-      this.addTable(t);
+      this.addTable(t, { saved: true });       // (empty: nothing to lose until something is typed)
       return t;
     }
 
@@ -557,25 +656,33 @@
         const b = el('button', { type: 'button', class: 'sm-dsitem' }, el('strong', { text: d.title || d.name }), el('span', { text: d.short || '' }), d.copyright ? el('em', { text: d.copyright }) : null);
         b.addEventListener('click', async () => {
           b.disabled = true;
-          try {
-            const r = await SM.engine.call('datasets.load', { name: d.name });
-            const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: SM.table.fromEngine(r.columns) });
-            dlg.close();
-            this.addTable(t);
-          } catch (e) { b.disabled = false; SM.ui.toast(e.message, { error: true }); }
+          try { await this.openDataset(d.name, () => dlg.close()); } catch (e) { b.disabled = false; SM.ui.toast(e.message, { error: true }); }
         });
         list.append(b);
       }
+    }
+
+    // a statsmodels dataset by its name there; `first` runs once it is read, before its table shows
+    async openDataset(name, first = null) {
+      const r = await SM.engine.call('datasets.load', { name });
+      const t = new SM.Table({ name: r.title || r.name, source: `statsmodels.datasets.${r.name}${r.source ? `. Source: ${r.source}` : ''}`, notes: [r.note, r.copyright ? `Copyright: ${r.copyright}` : ''].filter(Boolean).join(' '), columns: SM.table.fromEngine(r.columns) });
+      if (first) first();
+      this.addTable(t, { saved: true });
+      if (SM.recent) SM.recent.add({ kind: 'dataset', name: t.name, key: r.name });
+      return t;
     }
 
     exportTable(kind) {
       const t = this.requireTable();
       if (!t) return;
       const base = t.name.replace(/[^\w.-]+/g, '_') || 'table';
-      if (kind === 'csv') SM.util.download(`${base}.csv`, SM.io.toCsv(t, ','), 'text/csv');
-      else if (kind === 'tsv') SM.util.download(`${base}.tsv`, SM.io.toCsv(t, '\t'), 'text/tab-separated-values');
-      else if (kind === 'xlsx') SM.io.toXlsxBlob(t).then((b) => SM.util.download(`${base}.xlsx`, b)).catch((e) => SM.ui.toast(e.message, { error: true }));
-      else if (kind === 'json') SM.util.download(`${base}.json`, JSON.stringify(t.toJSON()), 'application/json');
+      // (the table as it is when asked for is the one written: in a file from then on)
+      const version = t.version;
+      const written = () => { this.markSaved(t, version); };
+      if (kind === 'csv') { SM.util.download(`${base}.csv`, SM.io.toCsv(t, ','), 'text/csv'); written(); }
+      else if (kind === 'tsv') { SM.util.download(`${base}.tsv`, SM.io.toCsv(t, '\t'), 'text/tab-separated-values'); written(); }
+      else if (kind === 'xlsx') SM.io.toXlsxBlob(t).then((b) => { SM.util.download(`${base}.xlsx`, b); written(); }).catch((e) => SM.ui.toast(e.message, { error: true }));
+      else if (kind === 'json') { SM.util.download(`${base}.json`, JSON.stringify(t.toJSON()), 'application/json'); written(); }
     }
 
     saveProject() {
@@ -589,12 +696,16 @@
         notebooks: nbs.map((n) => n.toJSON()), layout: this.dock.layout(refOf) };
       if (SM.notebook) for (const n of SM.notebook.notebooks) n.dirty = false;
       SM.util.download('smui-project.json', JSON.stringify(j), 'application/json');
+      for (const t of this.tables) this.markSaved(t);
     }
 
-    loadProject(j) {
+    /* A project file's tables, reports, notebooks and tab groups, beside
+       whatever is open; `what` names it in the note (a kept visit's work,
+       smui-session.js). */
+    loadProject(j, { what = 'the project', saved = true } = {}) {
       const ids = new Map();
       const made = { table: [], report: [], notebook: [] };      // by their place in the file
-      for (const tj of j.tables || []) { const t = SM.Table.fromJSON(tj); ids.set(tj.id, t); this.addTable(t, { show: false }); made.table.push(t); }
+      for (const tj of j.tables || []) { const t = SM.Table.fromJSON(tj); ids.set(tj.id, t); this.addTable(t, { show: false, saved }); made.table.push(t); }
       for (const rj of j.reports || []) {
         const p = platforms.get(rj.platform);
         const t = rj.table ? ids.get(rj.table) : null;
@@ -604,7 +715,7 @@
         const spec = remapSpec(rj.spec, t, rj.idNames);
         made.report.push(this.openReport(p, spec, t, { show: false }));
       }
-      if (SM.notebook) for (const nj of j.notebooks || []) { const nb = SM.notebook.open(this, nj, { show: false }); nb.dirty = false; made.notebook.push(nb); }
+      if (SM.notebook) for (const nj of j.notebooks || []) { const nb = SM.notebook.open(this, nj, { show: false }); nb.dirty = !saved; made.notebook.push(nb); }
       // the tab groups as they were saved (a file from before there were groups has none)
       const find = (ref) => {
         if (ref === 'home') return this.homeTab;
@@ -615,10 +726,11 @@
         return m[1] === 'notebook' ? this.tabs.find((x) => x.notebook === obj) || null : this.tabOf(obj);
       };
       const front = j.layout ? this.dock.arrange(j.layout, find) : null;
-      const first = front || this.tabs.find((x) => x.kind === 'table');
+      // (with no groups saved: the first table of the file, in front of whatever was open)
+      const first = front || (made.table[0] ? this.tabOf(made.table[0]) : null) || this.tabs.find((x) => x.kind === 'table');
       if (first) this.showTab(first);
       const nbs = (j.notebooks || []).length;
-      SM.ui.toast(`Opened the project: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`);
+      SM.ui.toast(`Opened ${what}: ${(j.tables || []).length} tables, ${(j.reports || []).length} reports${nbs ? `, ${nbs} notebook${nbs > 1 ? 's' : ''}` : ''}`);
     }
 
     /* ---- reports ------------------------------------------------------------ */
@@ -673,6 +785,7 @@
       }
       for (const c of commands) {
         const item = { label: c.label, disabled: c.enabled ? !c.enabled(this) : false, key: c.key || null, title: c.about || null };
+        if (c.checked) item.checked = !!c.checked(this);
         if (c.submenu) item.submenu = () => c.submenu(this, null); else item.action = () => c.action(this);
         reg.push({ path: c.menu, order: c.order ?? 500, item });
       }
@@ -683,7 +796,7 @@
       const ex = Object.entries(SM.io.EXAMPLES).map(([k, v]) => ({ label: v.label, action: () => this.openExample(k), title: v.about }));
       return [
         { order: 10, label: 'New Data Table', action: () => this.newTable() },
-        { order: 20, label: 'Open…', key: 'CSV, Excel, Stata, SAS, JMP', action: () => this.fileInput.click(), title: 'A table (CSV, text, Excel, Stata, SAS, JMP), a project, a notebook (.ipynb, .py) or a JSL script to convert (.jsl)' },
+        { order: 20, label: 'Open…', key: 'CSV, Excel, Stata, SAS, JMP', action: () => this.chooseFiles(), title: 'A table (CSV, text, Excel, Stata, SAS, JMP), a project, a notebook (.ipynb, .py) or a JSL script to convert (.jsl)' },
         { order: 30, label: 'Examples', submenu: ex },
         { order: 40, label: 'statsmodels Datasets…', action: () => this.datasetsDialog() },
         { order: 110, label: 'Save Table (.json)', action: () => this.exportTable('json'), disabled: !this.current },
@@ -751,6 +864,7 @@
           { label: 'Invert Row Selection', action: () => t.toggleState(all, 'selected') },
           { label: 'Select Where…', action: () => this.selectWhere() },
           { label: 'Select Randomly…', action: () => this.selectRandomly() },
+          { label: 'Select Duplicate Rows', title: 'The rows that repeat an earlier row, in the selected columns or, with none selected, in every column', action: () => this.selectDuplicates() },
           { separator: true },
           { label: 'Select Excluded', action: () => t.select(t.rowsWith('excluded')) },
           { label: 'Select Hidden', action: () => t.select(t.rowsWith('hidden')) },
@@ -1045,6 +1159,26 @@
     }
 
     /* A column that marks the selected rows, as JMP's Name Selection in Column. */
+    /* The rows that repeat an earlier one: alike in the selected columns,
+       or in every column when none is selected. The first of each stays
+       unselected, so that deleting the selection leaves one of each. A
+       missing value is like another missing value. */
+    selectDuplicates() {
+      const t = this.current;
+      if (!t) return;
+      const sel = this.selectedColumns();
+      const cols = sel.length ? sel : t.columns;
+      const seen = new Set(), dup = [];
+      for (let i = 0; i < t.nrows; i++) {
+        // (JSON has no infinity: written as it is, it would be like a missing value)
+        const key = JSON.stringify(cols.map((c) => { const v = SM.table.storedOf(c, i); return SM.table.isMissing(v) ? null : typeof v === 'number' && !Number.isFinite(v) ? { n: String(v) } : v; }));
+        if (seen.has(key)) dup.push(i); else seen.add(key);
+      }
+      t.select(dup);
+      const where = sel.length ? ` in ${sel.map((c) => c.name).join(', ')}` : '';
+      SM.ui.toast(dup.length ? `${dup.length} row${dup.length === 1 ? ' repeats' : 's repeat'} an earlier row${where}: selected` : `No row repeats an earlier one${where}`);
+    }
+
     async nameSelection() {
       const t = this.requireTable();
       if (!t) return;
@@ -1169,13 +1303,21 @@
     _renderHome() {
       const h = this.homeEl;
       if (!h) return;
+      // (Home is drawn again as tables open and the engine reports: a filter
+      // being typed in keeps the keyboard and its place in the text)
+      const was = h.querySelector('.sm-exfilter');
+      const typing = was && document.activeElement === was ? [was.selectionStart, was.selectionEnd] : null;
       h.replaceChildren();
       const openBtn = el('button', { type: 'button', class: 'sm-btn primary', text: 'Open a file…' });
-      openBtn.addEventListener('click', () => this.fileInput.click());
+      openBtn.addEventListener('click', () => this.chooseFiles());
+      const webBtn = SM.web ? el('button', { type: 'button', class: 'sm-btn', text: 'Open a web address…' }) : null;
+      if (webBtn) webBtn.addEventListener('click', () => SM.web.open(this));
       const dsBtn = el('button', { type: 'button', class: 'sm-btn', text: 'statsmodels datasets…' });
       dsBtn.addEventListener('click', () => this.datasetsDialog());
       const newBtn = el('button', { type: 'button', class: 'sm-btn', text: 'New empty table' });
       newBtn.addEventListener('click', () => this.newTable());
+      const clipBtn = SM.paste ? el('button', { type: 'button', class: 'sm-btn', text: 'Table from clipboard…' }) : null;
+      if (clipBtn) clipBtn.addEventListener('click', () => SM.paste.open(this));
       const nbBtn = SM.notebook ? el('button', { type: 'button', class: 'sm-btn', text: 'New notebook' }) : null;
       if (nbBtn) nbBtn.addEventListener('click', () => SM.notebook.open(this));
       const jslBtn = SM.jsl ? el('button', { type: 'button', class: 'sm-btn', text: 'JSL to Python…' }) : null;
@@ -1183,16 +1325,40 @@
       h.append(
         el('h2', { text: 'Statistics in the browser, with statsmodels' }),
         el('p', { text: 'Open a table, choose an analysis from the Analyze or Graph menu, cast columns into roles, and read the report. Each report is live: select points and the rows light up everywhere; exclude rows and redo; open the red triangles for more. Under every result is the Python that computes it: edit it and run it where it is, or take it to a notebook (Python > New Notebook), where the open tables are at hand. Python > JSL to Python turns a JMP script into Python.' }),
-        el('div', { class: 'sm-homebtns' }, openBtn, dsBtn, newBtn, nbBtn, jslBtn),
-        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Nothing is uploaded: the data stay in this browser.' }),
+        el('div', { class: 'sm-homebtns' }, openBtn, webBtn, dsBtn, newBtn, clipBtn, nbBtn, jslBtn),
+        el('p', { class: 'sm-ob-note', text: 'CSV, tab-separated text, Excel (.xlsx), Stata (.dta), SAS (.sas7bdat, .xpt), JMP (.jmp), HDF5 (.h5, .hdf5; netCDF-4 .nc too), MATLAB (.mat) and this page\'s JSON tables open by drop or by File > Open, and so do notebooks (.ipynb, .py) and JSL scripts (.jsl). Cells copied in a spreadsheet become a table by a paste on this page (ctrl/⌘+V). Nothing is uploaded: the data stay in this browser.' }),
+        // the files opened lately (smui-recent.js), and the work of earlier
+        // visits, kept in this browser (smui-session.js)
+        ...(SM.recent ? [SM.recent.homeBox(this)].filter(Boolean) : []),
+        ...(SM.session ? [SM.session.homeBox(this)] : []),
         el('h3', { text: 'Examples (simulated for this page)' }));
+      /* The examples, a card each, under a filter: a card stays while every
+         word typed is in its name or its line (capitals and accents make no
+         difference). What is typed is kept while the page is open. */
       const exBox = el('div', { class: 'sm-examples' });
-      for (const [k, v] of Object.entries(SM.io.EXAMPLES)) {
+      const cards = Object.entries(SM.io.EXAMPLES).map(([k, v]) => {
         const b = el('button', { type: 'button', class: 'sm-exitem' }, el('strong', { text: v.label }), el('span', { text: v.about }));
         b.addEventListener('click', () => this.openExample(k));
         exBox.append(b);
-      }
-      h.append(exBox);
+        return [b, fold(`${v.label} ${v.about}`)];
+      });
+      const filter = el('input', { type: 'search', class: 'sm-exfilter', placeholder: 'Filter the examples', 'aria-label': 'Filter the examples', autocomplete: 'off', spellcheck: 'false' });
+      filter.value = this._exFilter || '';
+      const said = el('span', { class: 'sm-exsaid', role: 'status' });
+      const sift = () => {
+        this._exFilter = filter.value;
+        const words = fold(filter.value).split(/\s+/).filter(Boolean);
+        let n = 0;
+        for (const [b, text] of cards) { const on = words.every((w) => text.includes(w)); b.hidden = !on; if (on) n++; }
+        said.textContent = !words.length ? '' : n ? `${n} of ${cards.length}` : `None of the ${cards.length} examples has that`;
+        said.classList.toggle('is-none', words.length > 0 && !n);
+      };
+      filter.addEventListener('input', sift);
+      // Escape empties it (and only then is the key anyone else's)
+      filter.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && filter.value) { ev.preventDefault(); ev.stopPropagation(); filter.value = ''; sift(); } });
+      sift();
+      h.append(el('div', { class: 'sm-exbar' }, filter, said, typeof KvotInfo !== 'undefined' ? KvotInfo.slot('home:examples') : null), exBox);
+      if (typing) { filter.focus({ preventScroll: true }); try { filter.setSelectionRange(typing[0], typing[1]); } catch (e) { /* a field that has no selection */ } }
       if (this.tables.length) {
         h.append(el('h3', { text: 'Open tables and reports' }));
         const ul = el('ul', { class: 'sm-homelist' });
