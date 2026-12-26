@@ -1,9 +1,10 @@
 # Data Browser
 
-Browse HDF5 (.h5), MATLAB (.mat, .fig), JSON and XML files straight in the
-browser: explore the tree, inspect datasets, plot them, see figures drawn, find
-what differs between two files and export to Excel. Files are read where they
-are, from the disk or from Google Drive; nothing is uploaded.
+Browse HDF5 (.h5), NetCDF (.nc), MATLAB (.mat, .fig), NumPy (.npy, .npz), CSV,
+JSON and XML files straight in the browser: explore the tree, inspect datasets,
+plot them, see figures drawn, find what differs between two files and export to
+Excel. Files are read where they are, from the disk or from Google Drive;
+nothing is uploaded.
 
 **On the web:** <https://kvotab.se/rb.html>
 
