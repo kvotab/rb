@@ -275,6 +275,57 @@
   }
 
   /* ---- report tables --------------------------------------------------------------------- */
+  /* The rows of a result: the list they are, or of very many (util.Rows) the
+     columns that come instead, each the bytes of an array in base64. Their
+     rows are objects that read their values from the arrays: a hundred
+     thousand pairs of levels are there at once. more: columns made of the
+     others, { a: (row) => names[row.i] }. */
+  function rowsOf(t, more = null) {
+    if (Array.isArray(t)) return more ? t.map((r) => { const o = { ...r }; for (const k of Object.keys(more)) o[k] = more[k](r); return o; }) : t;
+    class Row { constructor(i) { this._i = i; } }
+    const has = (key, get) => Object.defineProperty(Row.prototype, key, { get, enumerable: true });
+    for (const key of Object.keys(t.columns)) {
+      // (the array stays in the result, which the report keeps, in place of its text)
+      if (Array.isArray(t.columns[key])) t.columns[key] = arrayOf(...t.columns[key]);
+      const v = t.columns[key];
+      if (!v) has(key, () => null);
+      else if (v instanceof Float64Array) has(key, function () { const x = v[this._i]; return Number.isFinite(x) ? x : Number.isNaN(x) ? null : x > 0 ? 'Infinity' : '-Infinity'; });
+      else has(key, function () { return v[this._i]; });
+    }
+    for (const key of Object.keys(more || {})) has(key, function () { return more[key](this); });
+    return Array.from({ length: t.packed }, (_, i) => new Row(i));
+  }
+
+  const ARRAYS = { f8: Float64Array, u2: Uint16Array, u4: Uint32Array };
+  function arrayOf(type, text) {
+    if (Uint8Array.fromBase64) return new ARRAYS[type](Uint8Array.fromBase64(text).buffer);
+    const s = atob(text), bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return new ARRAYS[type](bytes.buffer);
+  }
+
+  /* The rows sorted by a column, in place: the missing last, equal ones as
+     they stood. The values are taken out once, and each text is compared once
+     with the others there are, for the tables with very many rows. */
+  function sortRows(rows, key, dir) {
+    const vals = rows.map((r) => r[key]), is = (v) => v != null && !Number.isNaN(v);
+    let place;
+    if (vals.every((v) => v == null || typeof v === 'number' || v === 'Infinity' || v === '-Infinity')) place = Float64Array.from(vals, (v) => (v == null ? NaN : Number(v)));
+    else {
+      const compare = (x, y) => (typeof x === 'number' && typeof y === 'number' ? x - y : SM.table.collator.compare(String(x), String(y)));
+      const at = new Map();
+      let n = 0;
+      [...new Set(vals)].filter(is).sort(compare).forEach((v, i, all) => { if (i && compare(all[i - 1], v) !== 0) n++; at.set(v, n); });
+      place = Float64Array.from(vals, (v) => (is(v) ? at.get(v) : NaN));
+    }
+    const order = Uint32Array.from(rows, (_, i) => i).sort((i, j) => {
+      const a = place[i], b = place[j], none = Number.isNaN(a) - Number.isNaN(b);
+      return none || (a < b ? -dir : a > b ? dir : i - j);
+    });
+    const was = rows.slice();
+    order.forEach((i, to) => { rows[to] = was[i]; });
+  }
+
   /* A report table: t = { columns: [{ key, label, fmt, digits, hidden, title }],
      rows: [{ key: value }] }, and like, the format of a column of times or
      dates whose values these are (SM.report.like, apart; a function of the row where only some
@@ -337,7 +388,7 @@
         body.append(tr);
       }
       if (opts.maxRows && rows.length > opts.maxRows) {
-        body.append(el('tr', null, el('td', { class: 'sm-l', colspan: String(cols.length), text: `… ${rows.length - opts.maxRows} more rows (right click: Make into Data Table)` })));
+        body.append(el('tr', null, el('td', { class: 'sm-l', colspan: String(cols.length), text: `… ${(rows.length - opts.maxRows).toLocaleString('en-US')} more rows (right click: Make into Data Table)` })));
       }
       if (foot) foot.replaceChildren(el('tr', null, el('td', { colspan: String(cols.length), text: t.footer || opts.footer })));
     };
@@ -352,12 +403,7 @@
         if (opts.sortable !== false && rows.length > 2) {
           th.addEventListener('click', () => {
             if (sortKey === c.key) sortDir = -sortDir; else { sortKey = c.key; sortDir = 1; }
-            rows.sort((a, b) => {
-              const x = a[c.key], y = b[c.key];
-              if (x == null) return 1;
-              if (y == null) return -1;
-              return (typeof x === 'number' && typeof y === 'number' ? x - y : SM.table.collator.compare(String(x), String(y))) * sortDir;
-            });
+            sortRows(rows, c.key, sortDir);
             header();
             fill();
           });
@@ -418,7 +464,7 @@
     const first = tables[0]._rt;
     const columns = [{ key: '__group', label: 'By', fmt: 'text' }, ...first.columns];
     const rows = [];
-    for (const tb of tables) for (const r of tb._rt.rows) rows.push({ __group: tb.dataset.group, ...r });
+    for (const tb of tables) for (const r of tb._rt.rows) rows.push(Object.assign(Object.create(r), { __group: tb.dataset.group }));
     return tableFromRT({ columns, rows }, name);
   }
 
@@ -735,23 +781,16 @@
      (which still shows as %). */
   const plotlyText = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/%\{/g, '&#37;{');
 
-  // The width a plot can take: its parent's content box (clientWidth counts
-  // the padding, and an outline body has 21 px of it on the left).
-  function roomFor(box) {
-    const p = box.parentElement;
-    if (!p || !p.clientWidth) return 0;
-    const cs = getComputedStyle(p);
-    return Math.max(0, Math.floor(p.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)));
-  }
-
   /* A graph's size as the reader sets it: its corner dragged, its grip's
      arrow keys, or Size… in its right-click menu. Kept in the report's spec,
      options.plotSizes, by the graph's key (SM.axis.keyOf: the outlines it is
      in, its title, its place), so a redraw, Redo, the same graph of every By
      group and a saved project keep it. A graph whose platform keeps its own
-     size (Graph Maker's Graph Size) passes opts.sizer = { set(w, h),
-     reset() }; one of a grid of small graphs (a profiler's cells, fit:
-     false) or with resize: false has no grip. */
+     size (Graph Maker's Graph Size) passes opts.sizer: set(w, h) and reset();
+     room(), the room there is for it (0 while it is not on show); width(),
+     how wide it would be drawn now; redraw(); and over, the element that the
+     outline of a drag is laid over. One of a grid of small graphs (a
+     profiler's cells, fit: false) or with resize: false has no grip. */
   const MIN_W = 240, MIN_H = 140, MAX_H = 2400;
   function sizeOf(p) {
     const all = p.report && p.report.spec && p.report.spec.options && p.report.spec.options.plotSizes;
@@ -785,8 +824,8 @@
     }
     return 0;
   }
-  // (a graph whose platform keeps its size, Graph Maker, is measured by its own parent)
-  const roomOfPlot = (p) => (p.opts.sizer ? roomFor(p.box) : roomAround(p.box));
+  // (a platform that keeps the size itself, Graph Maker, measures the room itself)
+  const roomOfPlot = (p) => (p.opts.sizer ? p.opts.sizer.room() : roomAround(p.box));
 
   // scattergl needs WebGL; without it (a headless browser, a locked-down
   // machine) Plotly would draw a notice instead of the graph.
@@ -957,9 +996,9 @@
       gd.on('plotly_selected', (ev) => { if (ev) this._selected(ev); });
       gd.on('plotly_deselect', () => { if (this.table && !this.quiet) this.own(() => this.table.select([])); });
       this.refreshStates();
+      if (resizable(this)) this._grip();
       if (this.opts.onDraw) this.opts.onDraw(gd);
       if (SM.axis) { SM.axis.wire(this); SM.axis.amend(this); }
-      if (resizable(this)) this._grip();
     }
 
     /* The size the reader gave the graph ([w, h]), or null. */
@@ -1016,13 +1055,18 @@
         const x0 = ev.clientX, y0 = ev.clientY, w0 = this.width, h0 = this.height;
         let next = null, frame = 0;
         // a platform that keeps the size itself redraws on a change of the graph's layout: an outline of the new size
-        // follows the pointer, and the size goes to the platform when it is let go
-        const ghost = this.opts.sizer ? el('div', { class: 'sm-plot-ghost', style: { width: `${w0}px`, height: `${h0}px` } }) : null;
-        if (ghost) gd.append(ghost);
+        // follows the pointer, and the size goes to the platform when it is let go. (It is not in the graph's own box: one
+        // around that, which scrolls, would cut it off.)
+        const over = this.opts.sizer && this.opts.sizer.over, ghost = over ? el('div', { class: 'sm-plot-ghost' }) : null;
+        const outline = (w, h) => {
+          const a = gd.getBoundingClientRect(), b = over.getBoundingClientRect();
+          Object.assign(ghost.style, { left: `${a.left - b.left}px`, top: `${a.top - b.top}px`, width: `${Math.max(MIN_W, w)}px`, height: `${Math.min(MAX_H, Math.max(MIN_H, h))}px` });
+        };
+        if (ghost) { outline(w0, h0); over.append(ghost); }
         const step = () => {
           frame = 0;
           if (!next) return;
-          if (ghost) { ghost.style.width = `${Math.max(MIN_W, next[0])}px`; ghost.style.height = `${Math.min(MAX_H, Math.max(MIN_H, next[1]))}px`; } else this.setSize(next[0], next[1], { keep: false });
+          if (ghost) outline(...next); else this.setSize(next[0], next[1], { keep: false });
         };
         const move = (e) => { next = [w0 + e.clientX - x0, h0 + e.clientY - y0]; if (!frame) frame = requestAnimationFrame(step); };
         const up = () => {
@@ -1041,13 +1085,15 @@
       });
       grip.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
       grip.addEventListener('dblclick', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.resetSize(); });
+      let asked = null;       // the size last asked of a platform that draws the graph anew: a key pressed again goes on from it
       grip.addEventListener('keydown', (ev) => {
         const d = ev.shiftKey ? 50 : 10;
         const by = { ArrowRight: [d, 0], ArrowLeft: [-d, 0], ArrowDown: [0, d], ArrowUp: [0, -d] }[ev.key];
         if (!by) return;
         ev.preventDefault();
         ev.stopPropagation();
-        this.setSize(this.width + by[0], this.height + by[1]);
+        const [w, h] = asked || [this.width, this.height], size = this.setSize(w + by[0], h + by[1]);
+        if (this.opts.sizer) asked = size;
       });
       gd.append(grip);
     }
@@ -1110,6 +1156,7 @@
       if (!this.drawn) return;
       const L = merge(this.box.layout, layout);
       for (const name of Object.keys(this.clock || {})) if (L[name]) for (const k of ['tickvals', 'ticktext', 'tickmode']) delete L[name][k];
+      for (const [name, N] of Object.entries(this.names || {})) if (L[name] && !(layout[name] && layout[name].tickvals)) Object.assign(L[name], { tickvals: N.vals, ticktext: N.text });
       if (SM.axis) SM.axis.clocks(this, L);
       Plotly.react(this.box, this.traces, L);
     }
@@ -1192,7 +1239,9 @@
           }
         } catch (e) { console.warn('SM: restyle failed', e); }
       }
-      // Companions: the selected share of each bar.
+      // Companions: the selected share of each bar. All of them in one call for each set of attributes: a call each
+      // drew the graph again for every trace, and a mosaic's many held the page. One that had and has nothing is left alone.
+      const calls = new Map();
       for (const c of this.companions) {
         const i = c.of;
         const tr = this.traces[i];
@@ -1229,11 +1278,18 @@
           });
           if (widths) width = widths;
         }
-        const upd = horiz ? { x: [val], y: [pos] } : { x: [pos], y: [val] };
-        if (width) upd.width = [width];
-        if (bases) upd.base = [bases];
-        try { restyle(gd, upd, [c.at]); } catch (e) { console.warn('SM: restyle failed', e); }
+        if (!pos.length && !c.on) continue;
+        c.on = pos.length > 0;
+        const upd = horiz ? { x: val, y: pos } : { x: pos, y: val };
+        if (width) upd.width = width;
+        if (bases) upd.base = bases;
+        const sig = Object.keys(upd).join();
+        if (!calls.has(sig)) calls.set(sig, { upd: Object.fromEntries(Object.keys(upd).map((k) => [k, []])), idx: [] });
+        const call = calls.get(sig);
+        call.idx.push(c.at);
+        for (const [k, v] of Object.entries(upd)) call.upd[k].push(v);
       }
+      for (const { upd, idx } of calls.values()) { try { restyle(gd, upd, idx); } catch (e) { console.warn('SM: restyle failed', e); } }
     }
 
     retheme() {
@@ -1642,7 +1698,8 @@
       this.body.addEventListener('toggle', (ev) => { if (ev.target.matches && ev.target.matches('details.sm-code')) this._codeState(); }, true);
       this._refilter = SM.util.debounce(() => this.run(), 160);
       // When the window (or the side panel) changes the room, the graphs are
-      // made narrower, never wider than they were drawn.
+      // made narrower, never wider than they were drawn (but for Graph Maker's,
+      // which is drawn anew).
       if (typeof ResizeObserver !== 'undefined') {
         const fit = SM.util.debounce(() => this.fitPlots(), 120);
         this._ro = new ResizeObserver(fit);
@@ -2226,7 +2283,7 @@
       // The Python goes along when the report shows it (the Python code button) or its block is open; a traceback always.
       if (!this.spec.options.showCode) clone.querySelectorAll('details.sm-code').forEach((d) => { if (!d.closest('.sm-ob-error') && !d.open) d.remove(); });
       clone.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''));
-      const css = `body{font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:12.5px;color:#161b22;background:#fff;margin:20px}h2,h3,h4{font-size:13px;margin:10px 0 4px}.sm-ob-body{padding-left:18px}.sm-ob.is-closed>.sm-ob-body{display:none}table{border-collapse:collapse;margin:2px 0 8px}th,td{padding:2px 9px;border-bottom:1px solid #dbe0e6;text-align:right;white-space:nowrap}th{background:#f2f4f6}.sm-l{text-align:left}.p-sig{color:#c8322b;font-weight:600}caption{text-align:left;font-weight:600;color:#454e59;padding-bottom:3px}.sm-ob-row{display:flex;flex-wrap:wrap;gap:16px 22px}td.sm-rt-barcell{vertical-align:middle}.sm-rt-bartrack{display:block;width:100px;height:10px}.sm-rt-bar{display:block;height:100%;min-width:1px;background:#8fa9c2;border-radius:0 4px 4px 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}pre{background:#f2f4f6;padding:8px;border:1px solid #dbe0e6;font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;overflow-x:auto;white-space:pre-wrap}.sm-ob-note{color:#454e59;font-size:11.5px}.sm-ob-warn{border-left:3px solid #f3b87b;padding:4px 8px;background:#fdf4e9}.sm-ob-error{border-left:3px solid #c0392b;padding:4px 8px}img{max-width:100%;height:auto}`
+      const css = `body{font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:12.5px;color:#161b22;background:#fff;margin:20px}h2,h3,h4{font-size:13px;margin:10px 0 4px}.sm-ob-body{padding-left:18px}.sm-ob.is-closed>.sm-ob-body{display:none}table{border-collapse:collapse;margin:2px 0 8px}th,td{padding:2px 9px;border-bottom:1px solid #dbe0e6;text-align:right;white-space:nowrap}th{background:#f2f4f6}.sm-l{text-align:left}.p-sig{color:#c8322b;font-weight:600}caption{text-align:left;font-weight:600;color:#454e59;padding-bottom:3px}.sm-ob-row{display:flex;flex-wrap:wrap;gap:16px 22px}td.sm-rt-barcell{vertical-align:middle}.sm-rt-bartrack{display:block;width:100px;height:10px}.sm-rt-bar{display:block;height:100%;min-width:1px;background:#8fa9c2;border-radius:0 4px 4px 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}pre{background:#f2f4f6;padding:8px;border:1px solid #dbe0e6;font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;overflow-x:auto;white-space:pre-wrap}.sm-ob-note{color:#454e59;font-size:11.5px}.sm-ob-warn{border-left:3px solid #f3b87b;padding:4px 8px;background:#fdf4e9}.sm-ob-error{border-left:3px solid #c0392b;padding:4px 8px}img,.sm-plot,.sm-ob-row>*{max-width:100%}img{height:auto}.sm-plot{height:auto!important}.sm-plot>img{display:block}`
         + '@page{margin:15mm}@media print{body{margin:0}table,img,.sm-plot,caption{break-inside:avoid}h2,h3,h4{break-after:avoid}summary{list-style:none}}';
       return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(this.title)}</title><style>${css}</style></head><body><h1 style="font-size:16px">${escapeHtml(this.title)}</h1><p style="color:#5d6773">${this.table ? `Table: ${escapeHtml(this.table.name)}. ` : ''} Made with the User Interface for statsmodels (kvotab.se/smui.html), statsmodels${SM.engine.versions ? ` ${escapeHtml(SM.engine.versions.statsmodels)}` : ''}, ${new Date().toISOString().slice(0, 10)}.</p>${clone.innerHTML}</body></html>`;
     }
@@ -2272,10 +2329,13 @@
     retheme() { for (const p of this.plots) p.retheme(); }
 
     fitPlots() {
+      if (matchMedia('print').matches) return;      // (what is too wide for the paper is scaled: fitForPrint)
       for (const p of this.plots) {
         if (!p.drawn || !p.box.isConnected || p.opts.fit === false) continue;
         const room = p.box.parentElement ? roomOfPlot(p) : p.ownWidth;
         if (!room) continue;
+        // (where the platform keeps the size, the graph gets wider than it was drawn too: drawn anew, but not for a scroll bar's width)
+        if (p.opts.sizer && p.opts.sizer.width() > p.ownWidth + 24) { p.opts.sizer.redraw(); continue; }
         const w = Math.max(240, Math.min(p.ownWidth, room));
         if (Math.abs(w - p.width) < 4) continue;
         p.width = w;
@@ -2710,5 +2770,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, smaller, paintedSvg, kv, like, apart, summed, perRow, formOf, estimatesLike, estimatesIn, estimateText, equationText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, rowsOf, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, smaller, paintedSvg, kv, like, apart, summed, perRow, formOf, estimatesLike, estimatesIn, estimateText, equationText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

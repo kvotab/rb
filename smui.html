@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en" data-build="20261226">
+<html lang="en" data-build="20270102a">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <!-- The security rule. A script puts it in: as a plain tag it would make Chrome fetch the page's scripts one at a time. -->
+  <script>document.currentScript.replaceWith(Object.assign(document.createElement('meta'), { httpEquiv: 'Content-Security-Policy', content: "base-uri 'self'; object-src 'none'" }));</script>
   <title>User Interface for statsmodels — kvot ab</title>
   <meta name="description" content="A statistics workbench in the browser with statsmodels as its engine: a data table with modeling types and row states, analyses launched by casting columns into roles, and reports of outline boxes with linked graphs, in the working style of JMP. Python runs in the page (Pyodide); the data stay in the browser.">
   <link rel="canonical" href="https://kvotab.se/smui.html">
@@ -31,7 +32,7 @@
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
   </script>
-  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
   <link rel="stylesheet" href="./smui/css/smui.css?v=20261226">
   <link rel="stylesheet" href="./smui/css/smui-dock.css?v=20261224f">
@@ -43,7 +44,7 @@
   <link rel="stylesheet" href="./smui/css/smui-quality.css?v=20261209">
   <link rel="stylesheet" href="./smui/css/smui-doe.css?v=20261209">
   <link rel="stylesheet" href="./smui/css/smui-calculators.css?v=20261011b">
-  <link rel="stylesheet" href="./smui/css/smui-graph.css?v=20261224u">
+  <link rel="stylesheet" href="./smui/css/smui-graph.css?v=20270101g">
   <link rel="stylesheet" href="./smui/css/smui-notebook.css?v=20261031">
   <link rel="stylesheet" href="./smui/css/smui-tables.css?v=20261223">
   <link rel="stylesheet" href="./smui/css/smui-meta.css?v=20261209">
@@ -184,8 +185,8 @@
   <script defer src="./smui/js/smui-engine.js?v=20261226"></script>
   <script defer src="./smui/js/smui-ui.js?v=20261226"></script>
   <script defer src="./smui/js/smui-grid.js?v=20261225d"></script>
-  <script defer src="./smui/js/smui-report.js?v=20261226"></script>
-  <script defer src="./smui/js/smui-rtcopy.js?v=20261224u"></script>
+  <script defer src="./smui/js/smui-report.js?v=20270101g"></script>
+  <script defer src="./smui/js/smui-rtcopy.js?v=20270101d"></script>
   <script defer src="./smui/js/smui-launch.js?v=20261226"></script>
   <script defer src="./smui/js/smui-panels.js?v=20261223"></script>
   <script defer src="./smui/js/smui-dock.js?v=20261224f"></script>
@@ -194,14 +195,14 @@
   <script defer src="./smui/js/smui-formula.js?v=20261224u"></script>
   <script defer src="./smui/js/smui-profiler.js?v=20261226"></script>
   <script defer src="./smui/js/smui-predict.js?v=20261226"></script>
-  <script defer src="./smui/js/smui-bootstrap.js?v=20261225e"></script>
+  <script defer src="./smui/js/smui-bootstrap.js?v=20270101d"></script>
   <script defer src="./smui/js/smui-docx.js?v=20261226"></script>
   <script defer src="./smui/js/smui-xlsx.js?v=20261224u"></script>
   <script defer src="./smui/js/smui-editor.js?v=20261209"></script>
   <script defer src="./smui/js/smui-notebook.js?v=20261226"></script>
   <script defer src="./smui/js/smui-jsl.js?v=20261226"></script>
   <script defer src="./smui/js/smui-p-distribution.js?v=20261226"></script>
-  <script defer src="./smui/js/smui-p-bivariate.js?v=20261226"></script>
+  <script defer src="./smui/js/smui-p-bivariate.js?v=20270101d"></script>
   <script defer src="./smui/js/smui-p-fitmodel.js?v=20261226"></script>
   <script defer src="./smui/js/smui-p-mixed.js?v=20261225d"></script>
   <script defer src="./smui/js/smui-p-multivariate.js?v=20261226"></script>
@@ -211,8 +212,8 @@
   <script defer src="./smui/js/smui-p-quality.js?v=20261226"></script>
   <script defer src="./smui/js/smui-p-doe.js?v=20261226"></script>
   <script defer src="./smui/js/smui-p-calculators.js?v=20261223"></script>
-  <script defer src="./smui/js/smui-p-graph.js?v=20261226"></script>
-  <script defer src="./smui/js/smui-axis.js?v=20261225d"></script>
+  <script defer src="./smui/js/smui-p-graph.js?v=20270101g"></script>
+  <script defer src="./smui/js/smui-axis.js?v=20270101"></script>
   <script defer src="./smui/js/smui-p-tables.js?v=20261226"></script>
   <script defer src="./smui/js/smui-colprops.js?v=20261224t"></script>
   <script defer src="./smui/js/smui-scripts.js?v=20261226"></script>
